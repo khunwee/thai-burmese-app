@@ -1,7 +1,10 @@
 """
-Thai -> Burmese Announcer (วุ้นแปลภาษาพม่า) — V19
+Thai -> Burmese Announcer (วุ้นแปลภาษาพม่า) — V20 multi-language
 FastAPI + PostgreSQL (Supabase) — deploy on Render free tier.
 
+V20: 8 languages, any direction — Thai, Burmese, Khmer, Lao, English (US/UK), Chinese, Japanese.
+The user picks a source and a target language; translation, cache, history and voices all follow the pair.
+Thai -> Burmese keeps its old cache keys, so translations remembered by V14-V19 still work.
 V19: browser fallback — on a free host every key-less translation service rate-limits the shared IP.
 When the server cannot translate, the user's browser translates (from the user's own IP) and sends the
 Burmese text back; the server still applies its cache / admin corrections and speaks it.
@@ -46,7 +49,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 import translators as tr
 
-APP_VERSION = "19.0"
+APP_VERSION = "21.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 log = logging.getLogger("announcer")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -80,14 +83,75 @@ os.makedirs(AUDIO_DIR, exist_ok=True)
 ALLOWED_ROLES = {"user", "admin"}
 ALLOWED_ENGINES = tr.ENGINE_CHOICES
 ALLOWED_FORMATS = {"mp3": "audio/mpeg", "wav": "audio/wav", "ogg": "audio/ogg"}
-# V15: "google-*" = Google Translate voice (free); my-MM/th-TH = Microsoft Edge neural voices (free).
-# th-TH-AcharaNeural was removed by Microsoft (no longer in the voice list) -> mapped to Premwadee.
-BURMESE_VOICES = {"my-MM-NilarNeural", "my-MM-ThihaNeural", "google-my"}
-THAI_VOICES = {"th-TH-PremwadeeNeural", "th-TH-NiwatNeural", "google-th"}
+# ---------------------------------------------------------------------------
+# Languages & voices (V20). "google-<code>" = Google Translate voice; the rest are Microsoft Edge neural voices.
+# Checked against Microsoft's live voice list and Google's TTS on 2026-12-04: Google has NO Lao voice.
+# ---------------------------------------------------------------------------
+LANGS = {  # ui code -> name (Thai), translation code, Google TTS code (None = no Google voice)
+    "th":    {"name": "ไทย",            "tr": "th",    "gtts": "th"},
+    "my":    {"name": "พม่า",            "tr": "my",    "gtts": "my"},
+    "km":    {"name": "กัมพูชา (เขมร)",   "tr": "km",    "gtts": "km"},
+    "lo":    {"name": "ลาว",             "tr": "lo",    "gtts": None},
+    "en-US": {"name": "อังกฤษ (US)",     "tr": "en",    "gtts": "en-US"},
+    "en-GB": {"name": "อังกฤษ (UK)",     "tr": "en",    "gtts": "en-GB"},
+    "zh":    {"name": "จีน (กลาง)",       "tr": "zh-CN", "gtts": "zh-CN"},
+    "ja":    {"name": "ญี่ปุ่น",           "tr": "ja",    "gtts": "ja"},
+}
+VOICES = {  # voice id -> (ui language, label); the first voice of each language is its default
+    "th-TH-PremwadeeNeural": ("th", "หญิง (Premwadee · Microsoft)"), "th-TH-NiwatNeural": ("th", "ชาย (Niwat · Microsoft)"),
+    "google-th": ("th", "หญิง (Google)"),
+    "my-MM-NilarNeural": ("my", "หญิง (Nilar · Microsoft)"), "my-MM-ThihaNeural": ("my", "ชาย (Thiha · Microsoft)"),
+    "google-my": ("my", "หญิง (Google)"),
+    "km-KH-SreymomNeural": ("km", "หญิง (Sreymom · Microsoft)"), "km-KH-PisethNeural": ("km", "ชาย (Piseth · Microsoft)"),
+    "google-km": ("km", "หญิง (Google)"),
+    "lo-LA-KeomanyNeural": ("lo", "หญิง (Keomany · Microsoft)"), "lo-LA-ChanthavongNeural": ("lo", "ชาย (Chanthavong · Microsoft)"),
+    "en-US-JennyNeural": ("en-US", "หญิง (Jenny · Microsoft)"), "en-US-AriaNeural": ("en-US", "หญิง (Aria · Microsoft)"),
+    "en-US-GuyNeural": ("en-US", "ชาย (Guy · Microsoft)"), "en-US-AndrewNeural": ("en-US", "ชาย (Andrew · Microsoft)"),
+    "google-en-US": ("en-US", "หญิง (Google)"),
+    "en-GB-SoniaNeural": ("en-GB", "หญิง (Sonia · Microsoft)"), "en-GB-LibbyNeural": ("en-GB", "หญิง (Libby · Microsoft)"),
+    "en-GB-RyanNeural": ("en-GB", "ชาย (Ryan · Microsoft)"), "google-en-GB": ("en-GB", "หญิง (Google)"),
+    "zh-CN-XiaoxiaoNeural": ("zh", "หญิง (Xiaoxiao · Microsoft)"), "zh-CN-YunxiNeural": ("zh", "ชาย (Yunxi · Microsoft)"),
+    "zh-CN-YunyangNeural": ("zh", "ชาย ผู้ประกาศ (Yunyang · Microsoft)"), "google-zh-CN": ("zh", "หญิง (Google)"),
+    "ja-JP-NanamiNeural": ("ja", "หญิง (Nanami · Microsoft)"), "ja-JP-KeitaNeural": ("ja", "ชาย (Keita · Microsoft)"),
+    "google-ja": ("ja", "หญิง (Google)"),
+}
+DEFAULT_VOICE = {}
+for _v, (_lang, _label) in VOICES.items():
+    DEFAULT_VOICE.setdefault(_lang, _v)
 LEGACY_VOICES = {"th-TH-AcharaNeural": "th-TH-PremwadeeNeural"}
-VOICE_FALLBACK = {"my-MM-NilarNeural": "google-my", "my-MM-ThihaNeural": "google-my", "google-my": "my-MM-NilarNeural",
-                  "th-TH-PremwadeeNeural": "google-th", "th-TH-NiwatNeural": "google-th", "google-th": "th-TH-PremwadeeNeural"}
-LANG_MODES = {"my", "th_my", "my_th"}  # Burmese only / Thai then Burmese / Burmese then Thai
+# kept for older clients / settings
+BURMESE_VOICES = {v for v, (l, _) in VOICES.items() if l == "my"}
+THAI_VOICES = {v for v, (l, _) in VOICES.items() if l == "th"}
+
+
+def voice_fallback(voice: str) -> Optional[str]:
+    """Another free voice of the same language, preferably from the other service (Microsoft <-> Google)."""
+    lang = VOICES.get(voice, (None,))[0]
+    if not lang:
+        return None
+    same = [v for v, (l, _) in VOICES.items() if l == lang and v != voice]
+    other_service = [v for v in same if v.startswith("google-") != voice.startswith("google-")]
+    return (other_service or same or [None])[0]
+
+
+def voice_for(lang: str, voice: str) -> str:
+    """The requested voice if it speaks `lang`, else that language's default voice."""
+    voice = LEGACY_VOICES.get(voice, voice)
+    return voice if VOICES.get(voice, (None,))[0] == lang else DEFAULT_VOICE[lang]
+
+
+# lang_mode: target only / source then target / target then source (old V19 names still accepted)
+LANG_MODES = {"target", "src_tgt", "tgt_src", "my", "th_my", "my_th"}
+LEGACY_LANG_MODES = {"my": "target", "th_my": "src_tgt", "my_th": "tgt_src"}
+
+
+def cache_key(text: str, src: str, tgt: str) -> str:
+    """Cache key per language pair (translation codes). Thai->Burmese keeps the pre-V20 key (text only)."""
+    if src == "th" and tgt == "my":
+        return hashlib.sha256(text.encode()).hexdigest()
+    return hashlib.sha256(f"{src}>{tgt}\n{text}".encode()).hexdigest()
+
+
 RATE_RE = re.compile(r"^[+-]\d{1,3}%$")
 PITCH_RE = re.compile(r"^[+-]\d{1,3}Hz$")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-฀-๿]{3,32}$")
@@ -102,6 +166,8 @@ DEFAULT_SETTINGS = {
     "default_thai_voice": "th-TH-PremwadeeNeural",
     "default_repeat": "1",
     "default_pace": "tight",
+    "default_source_lang": "th",
+    "default_target_lang": "my",
 }
 PACE_MODES = {"tight", "original"}  # tight = shorten long pauses (sounds more like a person)
 
@@ -111,10 +177,12 @@ def _validate_setting(key: str, value: str) -> bool:
         "default_engine": lambda v: v in ALLOWED_ENGINES,
         "default_rate": lambda v: bool(RATE_RE.match(v)),
         "default_pitch": lambda v: bool(PITCH_RE.match(v)),
-        "default_voice": lambda v: v in BURMESE_VOICES,
+        "default_voice": lambda v: v in VOICES,
         "default_format": lambda v: v in ALLOWED_FORMATS,
         "default_lang_mode": lambda v: v in LANG_MODES,
-        "default_thai_voice": lambda v: v in THAI_VOICES,
+        "default_thai_voice": lambda v: v in VOICES,
+        "default_source_lang": lambda v: v in LANGS,
+        "default_target_lang": lambda v: v in LANGS,
         "default_repeat": lambda v: v.isdigit() and 1 <= int(v) <= 5,
         "default_pace": lambda v: v in PACE_MODES,
     }
@@ -328,6 +396,13 @@ def init_db(attempts: int = 3) -> bool:
                         engine VARCHAR(50) NOT NULL,
                         hits INTEGER NOT NULL DEFAULT 0,
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+        # V20: language of each row (old rows are Thai -> Burmese). Column names thai_text/burmese_text are
+        # kept for compatibility; they now mean source text / translated text.
+        for ddl in ("ALTER TABLE translations ADD COLUMN IF NOT EXISTS src_lang VARCHAR(10) NOT NULL DEFAULT 'th'",
+                    "ALTER TABLE translations ADD COLUMN IF NOT EXISTS tgt_lang VARCHAR(10) NOT NULL DEFAULT 'my'",
+                    "ALTER TABLE history ADD COLUMN IF NOT EXISTS src_lang VARCHAR(10) NOT NULL DEFAULT 'th'",
+                    "ALTER TABLE history ADD COLUMN IF NOT EXISTS tgt_lang VARCHAR(10) NOT NULL DEFAULT 'my'"):
+            c.execute(ddl)
 
         for k, v in DEFAULT_SETTINGS.items():
             c.execute("INSERT INTO settings (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING", (k, v))
@@ -491,10 +566,10 @@ def _lines(text: str):
     return [ln.strip() for ln in text.split("\n") if ln.strip()]
 
 
-async def translate(text: str, engine: str, last_resort: bool = True) -> tuple:
-    """Returns (burmese, used_label, provider_name). Falls back across free providers."""
+async def translate(text: str, engine: str, last_resort: bool = True, src: str = "th", tgt: str = "my") -> tuple:
+    """Returns (translation, used_label, provider_name). Falls back across free providers."""
     try:
-        my, name, notes = await asyncio.wait_for(run_in_threadpool(tr.translate, text, engine, last_resort),
+        my, name, notes = await asyncio.wait_for(run_in_threadpool(tr.translate, text, engine, last_resort, src, tgt),
                                                  timeout=tr.TOTAL_BUDGET + 20)
     except asyncio.TimeoutError:
         raise HTTPException(504, "บริการแปลภาษาตอบช้าเกินไป กรุณาลองใหม่อีกครั้ง",
@@ -648,7 +723,7 @@ async def tts_bytes(text: str, voice: str, rate: str, pitch: str, pace: str = "t
     Returns (mp3_bytes, voice_actually_used)."""
     voice = LEGACY_VOICES.get(voice, voice)
     errors = []
-    for v in (voice, VOICE_FALLBACK.get(voice)):
+    for v in (voice, voice_fallback(voice)):
         if not v:
             continue
         try:
@@ -709,44 +784,49 @@ async def audio_path(aid: str, fmt: str) -> str:
 
 
 def _check_voice_params(voice: str, rate: str, pitch: str):
-    if voice not in BURMESE_VOICES:
+    if LEGACY_VOICES.get(voice, voice) not in VOICES:
         raise HTTPException(400, "เสียงผู้พูดไม่ถูกต้อง")
     if not RATE_RE.match(rate) or not PITCH_RE.match(pitch):
         raise HTTPException(400, "ค่าความเร็ว/โทนเสียงไม่ถูกต้อง")
 
 
-async def build_speech(thai: str, burmese: str, voice: str, rate: str, pitch: str,
-                       lang_mode: str, thai_voice: str, pace: str = "tight") -> tuple:
-    """Returns (audio_id, note). note says if a backup voice service had to be used."""
+async def build_speech(src_text: str, tgt_text: str, voice: str, rate: str, pitch: str,
+                       lang_mode: str, src_voice: str, pace: str = "tight",
+                       src_lang: str = "th", tgt_lang: str = "my") -> tuple:
+    """Speak the translation (and optionally the source text). Returns (audio_id, note).
+    src_lang/tgt_lang are UI language codes (LANGS keys); voices that do not speak them are replaced
+    by that language's default voice. note says if a backup voice service had to be used."""
+    lang_mode = LEGACY_LANG_MODES.get(lang_mode, lang_mode)
     if lang_mode not in LANG_MODES:
-        lang_mode = "my"
-    thai_voice = LEGACY_VOICES.get(thai_voice, thai_voice)
-    if thai_voice not in THAI_VOICES:
-        thai_voice = DEFAULT_SETTINGS["default_thai_voice"]
-    note = []
+        lang_mode = "target"
     if pace not in PACE_MODES:
         pace = "tight"
-    my_audio, used = await tts_bytes(burmese, voice, rate, pitch, pace)
+    voice, src_voice = voice_for(tgt_lang, voice), voice_for(src_lang, src_voice)
+    note = []
+    tgt_audio, used = await tts_bytes(tgt_text, voice, rate, pitch, pace)
     if used != voice:
-        note.append("เสียงพม่าใช้ระบบสำรอง")
-    if lang_mode == "my" or not thai:
-        return save_audio(my_audio), " ".join(note)
-    th_audio, used_th = await tts_bytes(thai, thai_voice, rate, "+0Hz", pace)
-    if used_th != thai_voice:
-        note.append("เสียงไทยใช้ระบบสำรอง")
+        note.append(f"เสียง{LANGS[tgt_lang]['name']}ใช้ระบบสำรอง")
+    same = LANGS[src_lang]["tr"] == LANGS[tgt_lang]["tr"]  # e.g. English US -> English UK: say it once
+    if lang_mode == "target" or not src_text or same:
+        return save_audio(tgt_audio), " ".join(note)
+    src_audio, used_src = await tts_bytes(src_text, src_voice, rate, "+0Hz", pace)
+    if used_src != src_voice:
+        note.append(f"เสียง{LANGS[src_lang]['name']}ใช้ระบบสำรอง")
     # All parts are 24 kHz mono 48 kbps MP3 (Google audio is re-encoded to match), so they can be joined;
     # a short pause between the two languages sounds more like a person speaking.
     gap = _silence(400)
-    data = th_audio + gap + my_audio if lang_mode == "th_my" else my_audio + gap + th_audio
+    data = src_audio + gap + tgt_audio if lang_mode == "src_tgt" else tgt_audio + gap + src_audio
     return save_audio(data), " ".join(note)
 
 
-def record_history(username: str, thai: str, burmese: str, engine: str, voice: str):
+def record_history(username: str, thai: str, burmese: str, engine: str, voice: str,
+                   src_lang: str = "th", tgt_lang: str = "my"):
     """Runs in the background after the response is sent (the user never waits for it).
     One INSERT; trimming old rows only every 25th entry keeps it to a single round-trip."""
     def _ins(c):
-        c.execute("""INSERT INTO history (username, thai_text, burmese_text, engine, voice)
-                     VALUES (%s,%s,%s,%s,%s) RETURNING id""", (username, thai, burmese, engine, voice))
+        c.execute("""INSERT INTO history (username, thai_text, burmese_text, engine, voice, src_lang, tgt_lang)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                  (username, thai, burmese, engine, voice, src_lang, tgt_lang))
         return c.fetchone()["id"]
 
     def _prune(c):
@@ -1014,8 +1094,8 @@ def system_status(admin: dict = Depends(require_admin)):
     env_secret = os.getenv("JWT_SECRET")
     if not env_secret or len(env_secret) < 32:
         warnings.append("ยังไม่ได้ตั้ง JWT_SECRET (ยาว ≥32 ตัว) — ระบบใช้ secret ที่สุ่มเก็บไว้ในฐานข้อมูลแทน (ปลอดภัย แต่แนะนำตั้งใน Render)")
-    if not (os.getenv("GAS_URL") or os.getenv("GEMINI_API_KEY")):
-        warnings.append("ยังไม่มีช่องทางแปลที่ผูกบัญชี (GAS_URL หรือ GEMINI_API_KEY) — บน host ฟรี Google/MyMemory แบบไม่ใช้คีย์ "
+    if not (os.getenv("GAS_URL") or os.getenv("GEMINI_API_KEY") or os.getenv("GROQ_API_KEY")):
+        warnings.append("ยังไม่มีช่องทางแปลที่ผูกบัญชี (GAS_URL, GEMINI_API_KEY หรือ GROQ_API_KEY) — บน host ฟรี Google/MyMemory แบบไม่ใช้คีย์ "
                         "มักถูกจำกัดเพราะใช้ IP ร่วมกัน ระหว่างนี้ระบบให้เบราว์เซอร์ผู้ใช้แปลแทนอัตโนมัติ")
     if not os.getenv("MYMEMORY_EMAIL"):
         warnings.append("ยังไม่ได้ตั้ง MYMEMORY_EMAIL — MyMemory แปลได้แค่ 5,000 ตัวอักษร/วัน (ใส่อีเมลเพิ่มเป็น 50,000)")
@@ -1096,17 +1176,17 @@ def clear_history(user: dict = Depends(current_user)):
 
 
 # ---- Translate + speak ---------------------------------------------------------
-def _cache_get(th: str):
+def _cache_get(th: str, src: str = "th", tgt: str = "my"):
     return with_db(lambda c: (c.execute(
         "UPDATE translations SET hits=hits+1 WHERE text_hash=%s RETURNING burmese_text, engine",
-        (text_hash(th),)), c.fetchone())[1], autocommit=True)
+        (cache_key(th, src, tgt),)), c.fetchone())[1], autocommit=True)
 
 
-def _cache_get_many(lines: list) -> dict:
-    """Per-line cache lookup -> {thai_line: burmese_line} (manual corrections included)."""
+def _cache_get_many(lines: list, src: str = "th", tgt: str = "my") -> dict:
+    """Per-line cache lookup -> {source_line: translated_line} (manual corrections included)."""
     if not lines:
         return {}
-    hashes = {text_hash(ln): ln for ln in lines}
+    hashes = {cache_key(ln, src, tgt): ln for ln in lines}
 
     def _q(c):
         c.execute("UPDATE translations SET hits=hits+1 WHERE text_hash = ANY(%s) RETURNING text_hash, burmese_text",
@@ -1119,38 +1199,39 @@ def _cache_get_many(lines: list) -> dict:
         return {}
 
 
-def _cache_put(th: str, my: str, engine: str, manual: bool = False):
+def _cache_put(th: str, my: str, engine: str, manual: bool = False, src: str = "th", tgt: str = "my"):
     def _p(c):
         if manual:
-            c.execute("""INSERT INTO translations (text_hash, thai_text, burmese_text, engine)
-                         VALUES (%s,%s,%s,'manual')
+            c.execute("""INSERT INTO translations (text_hash, thai_text, burmese_text, engine, src_lang, tgt_lang)
+                         VALUES (%s,%s,%s,'manual',%s,%s)
                          ON CONFLICT (text_hash) DO UPDATE SET burmese_text=EXCLUDED.burmese_text,
-                         engine='manual', updated_at=NOW()""", (text_hash(th), th, my))
+                         engine='manual', updated_at=NOW()""", (cache_key(th, src, tgt), th, my, src, tgt))
         else:  # never overwrite a human-corrected translation
-            c.execute("""INSERT INTO translations (text_hash, thai_text, burmese_text, engine)
-                         VALUES (%s,%s,%s,%s)
+            c.execute("""INSERT INTO translations (text_hash, thai_text, burmese_text, engine, src_lang, tgt_lang)
+                         VALUES (%s,%s,%s,%s,%s,%s)
                          ON CONFLICT (text_hash) DO UPDATE SET burmese_text=EXCLUDED.burmese_text,
                          engine=EXCLUDED.engine, updated_at=NOW() WHERE translations.engine <> 'manual'""",
-                      (text_hash(th), th, my, engine))
+                      (cache_key(th, src, tgt), th, my, engine, src, tgt))
     try:
         with_db(_p)
     except Exception as e:
         log.warning("translation cache write failed: %s", e)
 
 
-CLIENT_ENGINES = {"browser-google": "Google (แปลผ่านเบราว์เซอร์)", "browser-google2": "Google สำรอง (แปลผ่านเบราว์เซอร์)",
+CLIENT_ENGINES = {"browser-google": "Google (แปลผ่านเบราว์เซอร์)", "browser-googlepa": "Google Chrome (แปลผ่านเบราว์เซอร์)",
+                  "browser-google2": "Google สำรอง (แปลผ่านเบราว์เซอร์)",
                   "browser-mymemory": "MyMemory (แปลผ่านเบราว์เซอร์)"}
 
 
-async def cache_lookup(th: str):
-    """Cached Burmese for this Thai text (admin corrections first), or None. No translation call."""
+async def cache_lookup(th: str, src: str = "th", tgt: str = "my"):
+    """Cached translation for this text and language pair (admin corrections first), or None."""
     lines = _lines(th)
     multi = len(lines) > 1
-    hit = await run_in_threadpool(_cache_get, th)
+    hit = await run_in_threadpool(_cache_get, th, src, tgt)
     if hit and (hit["engine"] == "manual" or not multi):
         return hit["burmese_text"], ("คำแปลที่แก้ไขแล้ว" if hit["engine"] == "manual" else f"{hit['engine']} (จำไว้)")
     if multi:
-        known = await run_in_threadpool(_cache_get_many, lines)
+        known = await run_in_threadpool(_cache_get_many, lines, src, tgt)
         if all(ln in known for ln in lines):
             return "\n".join(known[ln] for ln in lines), "จำไว้ (ทีละบรรทัด)"
     if hit:
@@ -1158,31 +1239,34 @@ async def cache_lookup(th: str):
     return None
 
 
-def _save_client_translation(th: str, my: str, engine: str):
+def _save_client_translation(th: str, my: str, engine: str, src: str = "th", tgt: str = "my"):
     """Remember a translation the browser made, per line when the lines line up (never over admin corrections)."""
     lines, out_lines = _lines(th), _lines(my)
     items = list(zip(lines, out_lines)) if len(lines) > 1 and len(lines) == len(out_lines) else [(th, my)]
-    _cache_put_many([(a, b, engine) for a, b in items])
+    _cache_put_many([(a, b, engine) for a, b in items], src, tgt)
 
 
-async def translate_cached(th: str, engine: str, fresh: bool = False, last_resort: bool = True) -> tuple:
+async def translate_cached(th: str, engine: str, fresh: bool = False, last_resort: bool = True,
+                           src: str = "th", tgt: str = "my") -> tuple:
     """Whole-text cache -> per-line cache -> translate only the missing lines (one request).
-    Fewer outgoing requests = far fewer "Too many requests" errors."""
+    Fewer outgoing requests = far fewer "Too many requests" errors. src/tgt are translation codes."""
+    if src == tgt:  # e.g. Thai -> Thai: just speak it
+        return th, "ไม่ต้องแปล (ภาษาเดียวกัน)", True
     lines = _lines(th)
     multi = len(lines) > 1
-    hit = None if fresh else await run_in_threadpool(_cache_get, th)
+    hit = None if fresh else await run_in_threadpool(_cache_get, th, src, tgt)
     # A whole-text entry wins if an admin corrected it, or for single-line text.
     if hit and (hit["engine"] == "manual" or not multi):
         label = "คำแปลที่แก้ไขแล้ว" if hit["engine"] == "manual" else f"{hit['engine']} (จำไว้)"
         return hit["burmese_text"], label, True
     # Multi-line text is rebuilt from per-line entries, so a correction of one line is always applied.
-    known = {} if fresh or not multi else await run_in_threadpool(_cache_get_many, lines)
+    known = {} if fresh or not multi else await run_in_threadpool(_cache_get_many, lines, src, tgt)
     missing = list(dict.fromkeys(ln for ln in lines if ln not in known))
     if not missing:
         return "\n".join(known[ln] for ln in lines), "จำไว้ (ทีละบรรทัด)", True
     if hit:  # stored whole (e.g. from V14, or lines could not be mapped back)
         return hit["burmese_text"], f"{hit['engine']} (จำไว้)", True
-    out, used, name = await translate("\n".join(missing), engine, last_resort)
+    out, used, name = await translate("\n".join(missing), engine, last_resort, src, tgt)
     out_lines = _lines(out)
     to_save = []
     if len(out_lines) == len(missing):
@@ -1194,27 +1278,29 @@ async def translate_cached(th: str, engine: str, fresh: bool = False, last_resor
     elif not known:
         my = out  # provider merged/split lines: keep its whole output
     else:  # cannot map lines back -> translate the whole text once
-        my, used, name = await translate(th, engine, last_resort)
+        my, used, name = await translate(th, engine, last_resort, src, tgt)
     if known and len(missing) < len(lines):
         used += f" + จำไว้ {len(lines) - len(missing)} บรรทัด"
     if not multi or len(out_lines) != len(missing):  # multi-line text that mapped cleanly lives in per-line entries
         to_save.append((th, my, name))
-    await run_in_threadpool(_cache_put_many, to_save)  # one round-trip for all lines
+    await run_in_threadpool(_cache_put_many, to_save, src, tgt)  # one round-trip for all lines
     return my, used, False
 
 
-def _cache_put_many(items: list):
-    """Save several (thai, burmese, engine) machine translations in ONE statement.
+def _cache_put_many(items: list, src: str = "th", tgt: str = "my"):
+    """Save several (source, translation, engine) machine translations in ONE statement.
     Never overwrites a human-corrected ('manual') translation."""
     rows = {}
     for th, my, engine in items:
         if th and my:
-            rows[text_hash(th)] = (text_hash(th), th, my, engine)
+            k = cache_key(th, src, tgt)
+            rows[k] = (k, th, my, engine, src, tgt)
     if not rows:
         return
 
     def _p(c):
-        execute_values(c, """INSERT INTO translations (text_hash, thai_text, burmese_text, engine) VALUES %s
+        execute_values(c, """INSERT INTO translations (text_hash, thai_text, burmese_text, engine, src_lang, tgt_lang)
+                             VALUES %s
                              ON CONFLICT (text_hash) DO UPDATE SET burmese_text=EXCLUDED.burmese_text,
                              engine=EXCLUDED.engine, updated_at=NOW() WHERE translations.engine <> 'manual'""",
                        list(rows.values()))
@@ -1224,11 +1310,19 @@ def _cache_put_many(items: list):
         log.warning("translation cache write failed: %s", e)
 
 
-def _speech_response(aid, my: str, engine: str, cached: bool, fmt: str):
+def _langs(source_lang: str, target_lang: str) -> tuple:
+    if source_lang not in LANGS or target_lang not in LANGS:
+        raise HTTPException(400, "ภาษาไม่ถูกต้อง")
+    return LANGS[source_lang]["tr"], LANGS[target_lang]["tr"]
+
+
+def _speech_response(aid, my: str, engine: str, cached: bool, fmt: str, tgt_lang: str = "my"):
     aid, note = aid if isinstance(aid, tuple) else (aid, "")
     if note:
         engine = f"{engine} · {note}"
-    return {"burmese_text": my, "engine_used": engine, "cached": cached, "audio_id": aid,
+    # burmese_text kept for older pages; translated_text is the V20 name
+    return {"burmese_text": my, "translated_text": my, "target_lang": tgt_lang,
+            "engine_used": engine, "cached": cached, "audio_id": aid,
             "play_url": f"/audio/{aid}?fmt=mp3", "download_url": f"/download/{aid}?fmt={fmt}"}
 
 
@@ -1238,8 +1332,10 @@ async def process_text(text: str = Form(...), rate: str = Form("+15%"), pitch: s
                        engine: str = Form("auto"), lang_mode: str = Form("my"),
                        thai_voice: str = Form("th-TH-PremwadeeNeural"), fresh: bool = Form(False),
                        pace: str = Form("tight"), client_fallback: str = Form(""),
+                       source_lang: str = Form("th"), target_lang: str = Form("my"),
                        background: BackgroundTasks = None, user: dict = Depends(current_user)):
     th = normalize_text(text)
+    src_tr, tgt_tr = _langs(source_lang, target_lang)
     if not th:
         raise HTTPException(400, "กรุณาพิมพ์ข้อความ")
     if len(th) > MAX_TEXT_LEN:
@@ -1249,11 +1345,12 @@ async def process_text(text: str = Form(...), rate: str = Form("+15%"), pitch: s
     _check_voice_params(voice, rate, pitch)
 
     # client_fallback=1: the page can translate in the browser, so fail fast instead of re-trying
-    my, used, cached = await translate_cached(th, engine, fresh, last_resort=client_fallback != "1")
+    my, used, cached = await translate_cached(th, engine, fresh, last_resort=client_fallback != "1",
+                                              src=src_tr, tgt=tgt_tr)
 
-    aid = await build_speech(th, my, voice, rate, pitch, lang_mode, thai_voice, pace)
-    background.add_task(record_history, user["username"], th, my, used, voice)
-    return _speech_response(aid, my, used, cached, audio_format)
+    aid = await build_speech(th, my, voice, rate, pitch, lang_mode, thai_voice, pace, source_lang, target_lang)
+    background.add_task(record_history, user["username"], th, my, used, voice, source_lang, target_lang)
+    return _speech_response(aid, my, used, cached, audio_format, target_lang)
 
 
 @app.post("/api/tts")
@@ -1262,11 +1359,14 @@ async def speak_burmese(burmese_text: str = Form(...), thai_text: str = Form("")
                         audio_format: str = Form("mp3"), lang_mode: str = Form("my"),
                         thai_voice: str = Form("th-TH-PremwadeeNeural"), save_correction: bool = Form(False),
                         pace: str = Form("tight"), client_engine: str = Form(""),
+                        source_lang: str = Form("th"), target_lang: str = Form("my"),
                         background: BackgroundTasks = None, user: dict = Depends(current_user)):
-    """Speak a given Burmese text (edited translation, a saved phrase, or a translation the browser made)."""
+    """Speak a given translation (edited, a saved phrase, or one the browser made).
+    Field names burmese_text/thai_text are kept for compatibility: translated text / source text."""
     my, th = normalize_text(burmese_text), normalize_text(thai_text)
+    src_tr, tgt_tr = _langs(source_lang, target_lang)
     if not my:
-        raise HTTPException(400, "ไม่มีข้อความภาษาพม่า")
+        raise HTTPException(400, "ไม่มีข้อความที่จะพูด")
     if len(my) > MAX_TEXT_LEN or len(th) > MAX_TEXT_LEN:
         raise HTTPException(400, "ข้อความยาวเกินไป")
     if audio_format not in ALLOWED_FORMATS:
@@ -1276,41 +1376,52 @@ async def speak_burmese(burmese_text: str = Form(...), thai_text: str = Form("")
         if user["role"] != "admin":
             raise HTTPException(403, "เฉพาะ Admin ที่บันทึกคำแปลถาวรได้")
         if not th:
-            raise HTTPException(400, "ต้องมีข้อความภาษาไทยต้นฉบับเพื่อบันทึกคำแปล")
-        await run_in_threadpool(_cache_put, th, my, "manual", True)
+            raise HTTPException(400, "ต้องมีข้อความต้นฉบับเพื่อบันทึกคำแปล")
+        await run_in_threadpool(_cache_put, th, my, "manual", True, src_tr, tgt_tr)
     label, cached = ("แก้ไขเอง" if save_correction else "tts"), False
     if client_engine and not save_correction:
         if client_engine not in CLIENT_ENGINES or not th:
             raise HTTPException(400, "ข้อมูลคำแปลจากเบราว์เซอร์ไม่ถูกต้อง")
-        hit = await cache_lookup(th)  # an admin correction / remembered translation still wins
+        hit = await cache_lookup(th, src_tr, tgt_tr)  # an admin correction / remembered translation still wins
         if hit:
             my, label = hit
             cached = True
         else:
             label = CLIENT_ENGINES[client_engine]
-            background.add_task(_save_client_translation, th, my, client_engine)
-    aid = await build_speech(th, my, voice, rate, pitch, lang_mode, thai_voice, pace)
+            background.add_task(_save_client_translation, th, my, client_engine, src_tr, tgt_tr)
+    aid = await build_speech(th, my, voice, rate, pitch, lang_mode, thai_voice, pace, source_lang, target_lang)
     if th:
         hist = "manual" if save_correction else (label if client_engine else "tts")
-        background.add_task(record_history, user["username"], th, my, hist[:50], voice)
-    return _speech_response(aid, my, label, cached, audio_format)
+        background.add_task(record_history, user["username"], th, my, hist[:50], voice, source_lang, target_lang)
+    return _speech_response(aid, my, label, cached, audio_format, target_lang)
 
 
 @app.post("/api/translate")
-async def translate_only(text: str = Form(...), engine: str = Form("auto"), admin: dict = Depends(require_admin)):
-    """Used by the phrase editor to pre-fill the Burmese translation."""
+async def translate_only(text: str = Form(...), engine: str = Form("auto"), source_lang: str = Form("th"),
+                         target_lang: str = Form("my"), admin: dict = Depends(require_admin)):
+    """Used by the phrase editor to pre-fill the translation (Thai -> Burmese unless told otherwise)."""
     th = normalize_text(text)
+    src_tr, tgt_tr = _langs(source_lang, target_lang)
     if not th or engine not in ALLOWED_ENGINES:
         raise HTTPException(400, "ข้อมูลไม่ถูกต้อง")
-    my, used, _cached = await translate_cached(th, engine)
+    my, used, _cached = await translate_cached(th, engine, src=src_tr, tgt=tgt_tr)
     return {"burmese_text": my, "engine_used": used}
+
+
+# ---- Languages (V20) ---------------------------------------------------------------
+@app.get("/api/languages")
+def list_languages():
+    """Languages and their voices, so the page builds its menus from one list kept on the server."""
+    return [{"code": code, "name": l["name"], "tr": l["tr"], "default_voice": DEFAULT_VOICE[code], "google_voice": bool(l["gtts"]),
+             "voices": [{"id": v, "label": lab} for v, (lg, lab) in VOICES.items() if lg == code]}
+            for code, l in LANGS.items()]
 
 
 # ---- Translation providers ---------------------------------------------------------
 @app.get("/api/engines")
 def list_engines(user: dict = Depends(current_user)):
     return [{"name": p["name"], "label": p["label"], "configured": p["configured"],
-             "cooldown_seconds": p["cooldown_seconds"]} for p in tr.status()]
+             "cooldown_seconds": p["cooldown_seconds"], "needs": list(tr.PROVIDERS[p["name"]].needs)} for p in tr.status()]
 
 
 @app.post("/api/engines/test")
@@ -1336,4 +1447,4 @@ async def get_audio(aid: str, fmt: str = "mp3"):
 async def download_audio(aid: str, fmt: str = "mp3"):
     path = await audio_path(aid, fmt)
     stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-    return FileResponse(path, media_type=ALLOWED_FORMATS[fmt], filename=f"burmese_audio_{stamp}.{fmt}")
+    return FileResponse(path, media_type=ALLOWED_FORMATS[fmt], filename=f"announce_audio_{stamp}.{fmt}")

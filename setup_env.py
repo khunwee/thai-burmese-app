@@ -22,7 +22,8 @@ except Exception:
     pass
 
 ENV = os.path.join(HERE, ".env")
-KNOWN = ["DATABASE_URL", "JWT_SECRET", "MYMEMORY_EMAIL", "GAS_URL", "GAS_SECRET", "GEMINI_API_KEY"]
+KNOWN = ["DATABASE_URL", "JWT_SECRET", "MYMEMORY_EMAIL", "GAS_URL", "GAS_SECRET", "GEMINI_API_KEY",
+         "GROQ_API_KEY", "OPENROUTER_API_KEY"]
 
 
 def read_env(path):
@@ -73,7 +74,7 @@ import logging  # noqa: E402
 logging.getLogger().setLevel(logging.CRITICAL)
 
 # ------------------------------------------------------------------ 1. DATABASE_URL
-title("1/5 ฐานข้อมูล Supabase (DATABASE_URL) — ต้องมี")
+title("1/6 ฐานข้อมูล Supabase (DATABASE_URL) — ต้องมี")
 print("""  1) supabase.com → New project · Region: Southeast Asia (Singapore) · จดรหัส Database Password
   2) ปุ่ม Connect (ด้านบน) → แท็บ Connection String → เลือก Session pooler
   3) คัดลอกข้อความที่ขึ้นต้นด้วย postgresql://postgres.  มาวางด้านล่าง
@@ -129,7 +130,7 @@ while True:
 vals["DATABASE_URL"] = db
 
 # ------------------------------------------------------------------ 2. JWT_SECRET
-title("2/5 JWT_SECRET — สร้างให้อัตโนมัติ")
+title("2/6 JWT_SECRET — สร้างให้อัตโนมัติ")
 js = vals.get("JWT_SECRET", "")
 if len(js) < 32 or "change-me" in js:
     js = secrets.token_urlsafe(48)
@@ -139,7 +140,7 @@ else:
 vals["JWT_SECRET"] = js
 
 # ------------------------------------------------------------------ 3. MyMemory
-title("3/5 MYMEMORY_EMAIL — ไม่ต้องสมัคร แค่ใส่อีเมลจริง (5,000 → 50,000 ตัวอักษร/วัน)")
+title("3/6 MYMEMORY_EMAIL — ไม่ต้องสมัคร แค่ใส่อีเมลจริง (5,000 → 50,000 ตัวอักษร/วัน)")
 while True:
     em = ask("อีเมลของคุณ", vals.get("MYMEMORY_EMAIL", ""))
     if not em or re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", em):
@@ -148,7 +149,7 @@ while True:
 vals["MYMEMORY_EMAIL"] = em
 
 # ------------------------------------------------------------------ 4. Apps Script
-title("4/5 Google Apps Script (GAS_URL + GAS_SECRET) — แนะนำที่สุด แก้ปัญหา Google 429")
+title("4/6 Google Apps Script (GAS_URL + GAS_SECRET) — แนะนำที่สุด แก้ปัญหา Google 429")
 print("""  1) script.google.com → New project → ลบโค้ดเดิม → วางโค้ดจาก google_apps_script.gs
   2) แก้บรรทัด const SECRET = '...' เป็นรหัสลับของคุณ → Save
   3) Deploy → New deployment → Web app · Execute as: Me · Who has access: Anyone → Deploy → Authorize
@@ -180,7 +181,7 @@ if gu:
     vals["GAS_URL"], vals["GAS_SECRET"] = gu, gs
 
 # ------------------------------------------------------------------ 5. Gemini
-title("5/5 Gemini API key — ไม่บังคับ (ตัวสำรองคุณภาพดี)")
+title("5/6 Gemini API key — ไม่บังคับ (ตัวสำรองคุณภาพดี)")
 print("  aistudio.google.com/apikey → Create API key → คัดลอกคีย์ (ขึ้นต้น AIza…)")
 while True:
     gk = ask("วาง Gemini API key", vals.get("GEMINI_API_KEY", ""), url="https://aistudio.google.com/apikey")
@@ -199,6 +200,34 @@ while True:
         if input("   ลองใหม่? (Y/n): ").strip().lower() == "n":
             break
 vals["GEMINI_API_KEY"] = gk
+if gk:  # V21: the same key also unlocks Gemma (separate free quota)
+    try:
+        print("   Gemma (คีย์เดียวกัน): ✓ " + tr.PROVIDERS["gemma"].translate("สวัสดีครับ")[:60])
+    except Exception as e:
+        print("   Gemma (คีย์เดียวกัน): ✗ " + str(e)[:150] + "  (ไม่เป็นไร ระบบข้ามไปช่องทางอื่นเอง)")
+
+# ------------------------------------------------------------------ 6. Groq / OpenRouter (V21)
+title("6/6 ช่องทาง AI ฟรีเพิ่มเติม — ไม่บังคับ (กด Enter ข้ามได้)")
+for key, name, url, how in [
+        ("GROQ_API_KEY", "groq", "https://console.groq.com/keys",
+         "Groq: สมัครด้วย Google/อีเมล (ไม่ต้องใช้บัตร) → API Keys → Create API Key (ขึ้นต้น gsk_…) ~1,000 ครั้ง/วัน"),
+        ("OPENROUTER_API_KEY", "openrouter", "https://openrouter.ai/settings/keys",
+         "OpenRouter: สมัครฟรี → Keys → Create Key (ขึ้นต้น sk-or-…) รุ่นฟรี 50 ครั้ง/วัน — ห้ามเติมเงินแล้วปล่อยติดลบ")]:
+    print("  " + how)
+    while True:
+        k = ask(f"วาง {key}", vals.get(key, ""), url=url)
+        if not k:
+            break
+        os.environ[key] = k
+        print("   กำลังทดสอบ ...")
+        try:
+            print("   ✓ ใช้ได้: " + tr.PROVIDERS[name].translate("สวัสดีครับ")[:60])
+            break
+        except Exception as e:
+            print("   ✗ " + str(e)[:200])
+            if input("   ลองใหม่? (Y/n): ").strip().lower() == "n":
+                break
+    vals[key] = k
 
 # ------------------------------------------------------------------ write
 if os.path.exists(ENV):
@@ -218,8 +247,9 @@ if others:
     lines.append("# ---- ค่าอื่นที่มีอยู่เดิม ----")
     lines += [f"{k}={vals[k]}" for k in others]
 lines += ["", "# ค่าไม่บังคับ: เอา # ออกเพื่อใช้งาน",
-          "# ADMIN_PASSWORD=รหัส-admin-ตอนฐานข้อมูลใหม่", "# GEMINI_MODEL=gemini-3.5-flash-lite",
-          "# CF_ACCOUNT_ID=", "# CF_API_TOKEN=", "# TRANSLATE_ORDER=gas,google,google2,gemini,mymemory,cloudflare,googleweb"]
+          "# ADMIN_PASSWORD=รหัส-admin-ตอนฐานข้อมูลใหม่", "# GEMINI_MODEL=gemini-3.5-flash-lite", "# GEMMA_MODEL=gemma-4-31b-it",
+          "# GROQ_MODEL=openai/gpt-oss-120b",
+          "# CF_ACCOUNT_ID=", "# CF_API_TOKEN=", "# TRANSLATE_ORDER=gas,google,googlepa,google2,gemini,gemma,groq,mymemory,openrouter,cloudflare,googleweb"]
 open(ENV, "w", encoding="utf-8", newline="\n").write("\n".join(lines) + "\n")
 
 title("บันทึก .env แล้ว")

@@ -3,12 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>วุ้นแปลภาษาพม่า V19</title>
+<title>วุ้นแปลภาษา V21</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=Noto+Sans+Myanmar:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=Noto+Sans+Myanmar:wght@400;600&family=Noto+Sans+Khmer:wght@400;600&family=Noto+Sans+Lao:wght@400;600&family=Noto+Sans+SC:wght@400;600&family=Noto+Sans+JP:wght@400;600&display=swap" rel="stylesheet">
 <style>
   body { font-family: 'Sarabun', sans-serif; }
   .my-text { font-family: 'Noto Sans Myanmar', 'Myanmar Text', 'Padauk', sans-serif; line-height: 1.9; }
+  /* V20: per-language fonts (applied to the input / result boxes and history) */
+  .lang-my { font-family: 'Noto Sans Myanmar', 'Myanmar Text', sans-serif; line-height: 1.9; }
+  .lang-km { font-family: 'Noto Sans Khmer', 'Khmer UI', sans-serif; line-height: 1.9; }
+  .lang-lo { font-family: 'Noto Sans Lao', 'Lao UI', sans-serif; line-height: 1.9; }
+  .lang-zh { font-family: 'Noto Sans SC', 'Microsoft YaHei', sans-serif; }
+  .lang-ja { font-family: 'Noto Sans JP', 'Yu Gothic', 'Meiryo', sans-serif; }
+  .lang-th, .lang-en-US, .lang-en-GB { font-family: 'Sarabun', sans-serif; }
   .hidden-view { display: none !important; }
   .toggle input:checked ~ .tbg { background-color: #2563eb; }
   .toggle input:checked ~ .tdot { transform: translateX(100%); }
@@ -53,7 +60,7 @@
       <div>
         <h1 class="text-xl font-semibold flex items-center gap-2">
           <span id="liveDot" class="relative flex h-3 w-3"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span><span class="relative inline-flex rounded-full h-3 w-3 bg-green-500"></span></span>
-          วุ้นแปลภาษาพม่า
+          วุ้นแปลภาษา <span class="text-sm font-normal text-blue-100">· 8 ภาษา</span>
         </h1>
         <p class="text-xs text-blue-100 mt-0.5">ผู้ใช้: <b id="whoami"></b></p>
       </div>
@@ -76,9 +83,16 @@
     </div>
 
     <div class="bg-white/95 rounded-2xl shadow p-4 sm:p-6 space-y-4">
+      <div class="flex items-end gap-2">
+        <div class="flex-1"><label class="sel">ภาษาต้นทาง (ที่พิมพ์)</label>
+          <select id="srcLangSelect" class="inp" style="font-size:15px" onchange="onLangChange()"></select></div>
+        <button type="button" onclick="swapLangs()" title="สลับภาษาต้นทาง ⇄ ปลายทาง" class="mb-0.5 px-3 py-1.5 border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 text-lg leading-none">⇄</button>
+        <div class="flex-1"><label class="sel">ภาษาปลายทาง (ที่ประกาศ)</label>
+          <select id="tgtLangSelect" class="inp" style="font-size:15px" onchange="onLangChange()"></select></div>
+      </div>
       <div>
         <div class="flex justify-between items-end mb-2">
-          <label class="text-sm font-medium text-gray-700">พิมพ์ข้อความภาษาไทย</label>
+          <label class="text-sm font-medium text-gray-700" id="inputLabel">พิมพ์ข้อความภาษาไทย</label>
           <label class="toggle flex items-center cursor-pointer" title="แปลอัตโนมัติเมื่อหยุดพิมพ์ 2 วินาที">
             <div class="relative"><input type="checkbox" id="realtimeToggle" class="sr-only">
               <div class="tbg block bg-gray-300 w-10 h-6 rounded-full"></div>
@@ -94,11 +108,8 @@
       </div>
 
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-gray-50 p-3 rounded-lg border">
-        <div><label class="sel">ผู้พูด (เสียงพม่า)</label>
-          <select id="voiceSelect" class="inp" onchange="triggerTranslate()">
-            <option value="my-MM-NilarNeural">หญิง (Nilar · Microsoft)</option>
-            <option value="my-MM-ThihaNeural">ชาย (Thiha · Microsoft)</option>
-            <option value="google-my">หญิง (Google)</option></select></div>
+        <div><label class="sel" id="voiceLabel">ผู้พูด (เสียงพม่า)</label>
+          <select id="voiceSelect" class="inp" onchange="rememberVoice('tgt'); triggerTranslate()"></select></div>
         <div><label class="sel">โทนเสียงจำลองวัย <span class="text-gray-400 font-normal">(Microsoft)</span></label>
           <select id="pitchSelect" class="inp" onchange="triggerTranslate()">
             <option value="+20Hz">เด็ก (แหลม)</option><option value="+10Hz">วัยรุ่น</option>
@@ -113,12 +124,9 @@
             <option value="auto">อัตโนมัติ (แนะนำ)</option><option value="google">Google</option><option value="google2">Google (สำรอง)</option><option value="mymemory">MyMemory</option></select></div>
         <div><label class="sel">ภาษาที่ประกาศ</label>
           <select id="langModeSelect" class="inp" onchange="toggleThaiVoice(); triggerTranslate()">
-            <option value="my">พม่าอย่างเดียว</option><option value="th_my">ไทย → พม่า</option><option value="my_th">พม่า → ไทย</option></select></div>
-        <div id="thaiVoiceBox"><label class="sel">เสียงภาษาไทย</label>
-          <select id="thaiVoiceSelect" class="inp" onchange="triggerTranslate()">
-            <option value="th-TH-PremwadeeNeural">หญิง (Premwadee · Microsoft)</option>
-            <option value="th-TH-NiwatNeural">ชาย (Niwat · Microsoft)</option>
-            <option value="google-th">หญิง (Google)</option></select></div>
+            <option value="target">ปลายทางอย่างเดียว</option><option value="src_tgt">ต้นทาง → ปลายทาง</option><option value="tgt_src">ปลายทาง → ต้นทาง</option></select></div>
+        <div id="thaiVoiceBox"><label class="sel" id="srcVoiceLabel">เสียงภาษาไทย</label>
+          <select id="thaiVoiceSelect" class="inp" onchange="rememberVoice('src'); triggerTranslate()"></select></div>
         <div><label class="sel">จังหวะพูด</label>
           <select id="paceSelect" class="inp" onchange="triggerTranslate()" title="กระชับ = ตัดช่วงเงียบที่ยาวเกิน 0.3 วินาที ให้ฟังเหมือนคนพูด">
             <option value="tight">กระชับ เหมือนคนพูด (แนะนำ)</option>
@@ -136,13 +144,13 @@
 
       <div id="resultBox" class="hidden-view bg-green-50 rounded-lg p-4 border border-green-200 space-y-3">
         <div class="flex justify-between items-center">
-          <p class="text-xs text-green-700 font-bold">คำแปล (พม่า) — แก้ไขได้</p>
+          <p class="text-xs text-green-700 font-bold" id="resultLabel">คำแปล (พม่า) — แก้ไขได้</p>
           <span id="engineBadge" class="bg-green-200 text-green-800 text-[10px] px-2 py-0.5 rounded-full font-semibold"></span>
         </div>
         <textarea id="resultText" rows="2" class="inp my-text" style="font-size:18px;background:#fff"></textarea>
         <div class="flex flex-wrap gap-2 text-xs">
           <button onclick="speakEdited(false)" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg">พูดคำแปลนี้</button>
-          <button id="saveCorrectionBtn" onclick="speakEdited(true)" class="hidden-view bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded-lg" title="ครั้งต่อไปที่พิมพ์ข้อความไทยเดียวกัน จะใช้คำแปลนี้">บันทึกเป็นคำแปลถาวร</button>
+          <button id="saveCorrectionBtn" onclick="speakEdited(true)" class="hidden-view bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded-lg" title="ครั้งต่อไปที่พิมพ์ข้อความเดิมในคู่ภาษาเดิม จะใช้คำแปลนี้">บันทึกเป็นคำแปลถาวร</button>
           <button id="saveAsPhraseBtn" onclick="saveAsPhrase()" class="hidden-view bg-indigo-500 hover:bg-indigo-600 text-white px-3 py-1.5 rounded-lg">เพิ่มเป็นข้อความสำเร็จรูป</button>
           <button onclick="copyResult()" class="bg-white border px-3 py-1.5 rounded-lg hover:bg-gray-50">คัดลอก</button>
         </div>
@@ -153,7 +161,7 @@
         </div>
       </div>
     </div>
-    <p class="text-center text-[11px] text-gray-400">V19 · <span id="dbState"></span></p>
+    <p class="text-center text-[11px] text-gray-400">V21 · <span id="dbState"></span></p>
   </div>
 </div>
 
@@ -325,6 +333,62 @@ function showBanner(text, type) {
 }
 function hideBanner() { if (!$("banner").dataset.sticky) $("banner").className = "hidden-view"; }
 
+// ---------- V20: languages ----------
+// Same list as the server's /api/languages (embedded so menus work even before the server answers).
+let LANGDATA = [{"code":"th","name":"ไทย","tr":"th","default_voice":"th-TH-PremwadeeNeural","google_voice":true,"voices":[{"id":"th-TH-PremwadeeNeural","label":"หญิง (Premwadee · Microsoft)"},{"id":"th-TH-NiwatNeural","label":"ชาย (Niwat · Microsoft)"},{"id":"google-th","label":"หญิง (Google)"}]},{"code":"my","name":"พม่า","tr":"my","default_voice":"my-MM-NilarNeural","google_voice":true,"voices":[{"id":"my-MM-NilarNeural","label":"หญิง (Nilar · Microsoft)"},{"id":"my-MM-ThihaNeural","label":"ชาย (Thiha · Microsoft)"},{"id":"google-my","label":"หญิง (Google)"}]},{"code":"km","name":"กัมพูชา (เขมร)","tr":"km","default_voice":"km-KH-SreymomNeural","google_voice":true,"voices":[{"id":"km-KH-SreymomNeural","label":"หญิง (Sreymom · Microsoft)"},{"id":"km-KH-PisethNeural","label":"ชาย (Piseth · Microsoft)"},{"id":"google-km","label":"หญิง (Google)"}]},{"code":"lo","name":"ลาว","tr":"lo","default_voice":"lo-LA-KeomanyNeural","google_voice":false,"voices":[{"id":"lo-LA-KeomanyNeural","label":"หญิง (Keomany · Microsoft)"},{"id":"lo-LA-ChanthavongNeural","label":"ชาย (Chanthavong · Microsoft)"}]},{"code":"en-US","name":"อังกฤษ (US)","tr":"en","default_voice":"en-US-JennyNeural","google_voice":true,"voices":[{"id":"en-US-JennyNeural","label":"หญิง (Jenny · Microsoft)"},{"id":"en-US-AriaNeural","label":"หญิง (Aria · Microsoft)"},{"id":"en-US-GuyNeural","label":"ชาย (Guy · Microsoft)"},{"id":"en-US-AndrewNeural","label":"ชาย (Andrew · Microsoft)"},{"id":"google-en-US","label":"หญิง (Google)"}]},{"code":"en-GB","name":"อังกฤษ (UK)","tr":"en","default_voice":"en-GB-SoniaNeural","google_voice":true,"voices":[{"id":"en-GB-SoniaNeural","label":"หญิง (Sonia · Microsoft)"},{"id":"en-GB-LibbyNeural","label":"หญิง (Libby · Microsoft)"},{"id":"en-GB-RyanNeural","label":"ชาย (Ryan · Microsoft)"},{"id":"google-en-GB","label":"หญิง (Google)"}]},{"code":"zh","name":"จีน (กลาง)","tr":"zh-CN","default_voice":"zh-CN-XiaoxiaoNeural","google_voice":true,"voices":[{"id":"zh-CN-XiaoxiaoNeural","label":"หญิง (Xiaoxiao · Microsoft)"},{"id":"zh-CN-YunxiNeural","label":"ชาย (Yunxi · Microsoft)"},{"id":"zh-CN-YunyangNeural","label":"ชาย ผู้ประกาศ (Yunyang · Microsoft)"},{"id":"google-zh-CN","label":"หญิง (Google)"}]},{"code":"ja","name":"ญี่ปุ่น","tr":"ja","default_voice":"ja-JP-NanamiNeural","google_voice":true,"voices":[{"id":"ja-JP-NanamiNeural","label":"หญิง (Nanami · Microsoft)"},{"id":"ja-JP-KeitaNeural","label":"ชาย (Keita · Microsoft)"},{"id":"google-ja","label":"หญิง (Google)"}]}];
+const L = code => LANGDATA.find(l => l.code === code) || LANGDATA[0];
+const LEGACY_MODE = { my: "target", th_my: "src_tgt", my_th: "tgt_src" };
+S.voices = {};      // remembered voice per language (this browser)
+S.defaults = {};    // admin defaults from /api/settings
+async function loadLanguages() {
+  try { const d = await api("/api/languages", { auth: false }); if (Array.isArray(d) && d.length) LANGDATA = d; } catch (e) {}
+  const opts = LANGDATA.map(l => `<option value="${esc(l.code)}">${esc(l.name)}</option>`).join("");
+  for (const id of ["srcLangSelect", "tgtLangSelect"]) { const sel = $(id), cur = sel.value; sel.innerHTML = opts; if (cur) sel.value = cur; }
+}
+function srcLang() { return $("srcLangSelect").value || "th"; }
+function tgtLang() { return $("tgtLangSelect").value || "my"; }
+function fillVoices(selId, lang) {
+  const sel = $(selId), l = L(lang);
+  sel.innerHTML = l.voices.map(v => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join("");
+  const want = S.voices[lang] || (lang === S.defaults.default_target_lang && S.defaults.default_voice)
+               || (lang === S.defaults.default_source_lang && S.defaults.default_thai_voice) || l.default_voice;
+  sel.value = l.voices.some(v => v.id === want) ? want : l.default_voice;
+}
+function rememberVoice(which) {
+  const lang = which === "tgt" ? tgtLang() : srcLang();
+  S.voices[lang] = $(which === "tgt" ? "voiceSelect" : "thaiVoiceSelect").value;
+  saveUserPrefs();
+}
+function setLangFont(el, lang) { el.className = el.className.replace(/\blang-[\w-]+/g, "").trim() + " lang-" + lang; }
+function refreshLangUI() {
+  const s = L(srcLang()), t = L(tgtLang()), same = s.tr === t.tr;  // English US -> UK is the same language
+  fillVoices("voiceSelect", t.code); fillVoices("thaiVoiceSelect", s.code);
+  $("inputLabel").textContent = "พิมพ์ข้อความภาษา" + s.name;
+  $("voiceLabel").textContent = "ผู้พูด (เสียง" + t.name + ")";
+  $("srcVoiceLabel").textContent = "เสียง" + s.name;
+  $("resultLabel").textContent = (same ? "ข้อความที่จะพูด (" : "คำแปล (") + t.name + ") — แก้ไขได้";
+  $("speakBtn").textContent = same ? "เล่นเสียง" : "แปลและเล่นเสียง";
+  const m = $("langModeSelect"), cur = m.value;
+  m.options[0].text = t.name + "อย่างเดียว";
+  m.options[1].text = s.name + " → " + t.name;
+  m.options[2].text = t.name + " → " + s.name;
+  m.disabled = same; if (same) m.value = "target"; else if (cur) m.value = cur;
+  setLangFont($("textInput"), s.code); setLangFont($("resultText"), t.code);
+  if (!t.google_voice) $("voiceLabel").title = "ภาษานี้มีเฉพาะเสียง Microsoft (Google ไม่มีเสียงภาษานี้)";
+  toggleThaiVoice();
+}
+function onLangChange() { S.lastKey = null; refreshLangUI(); saveUserPrefs(); triggerTranslate(); }
+function swapLangs() {
+  const a = srcLang(), b = tgtLang();
+  const result = $("resultText").value.trim(), input = $("textInput").value.trim();
+  $("srcLangSelect").value = b; $("tgtLangSelect").value = a;
+  if (result && input && S.lastThai === input) {        // like a translator app: the translation becomes the new input
+    $("textInput").value = result; $("resultText").value = input; S.lastThai = "";
+    $("charCount").textContent = result.length + " / 3000";
+  }
+  onLangChange();
+}
+
 // ---------- boot ----------
 window.addEventListener("load", async () => {
   S.token = load("app_token"); S.role = load("app_role"); S.username = load("app_user");
@@ -383,6 +447,7 @@ async function showApp() {
     ["adminBtn", "saveCorrectionBtn", "saveAsPhraseBtn", "histAllBox"].forEach(id => $(id).classList.toggle("hidden-view", me.role !== "admin"));
     if (me.must_change_password) openPwModal(true);
     await loadEngines();
+    await loadLanguages();
     const st = await api("/api/settings");
     applyUserPrefs(st);
     await loadPhrases();
@@ -394,29 +459,41 @@ async function loadEngines() {
   try {
     const list = await api("/api/engines");
     const sel = $("engineSelect"), cur = sel.value;
+    const ready = list.filter(e => e.configured), todo = list.filter(e => !e.configured);
     sel.innerHTML = '<option value="auto">อัตโนมัติ (แนะนำ — สลับช่องทางให้เอง)</option>' +
-      list.filter(e => e.configured).map(e => `<option value="${esc(e.name)}">${esc(e.label)}${e.cooldown_seconds > 0 ? " · พักชั่วคราว" : ""}</option>`).join("");
+      '<optgroup label="พร้อมใช้ (ฟรี)">' +
+      ready.map(e => `<option value="${esc(e.name)}">${esc(e.label)}${e.cooldown_seconds > 0 ? " · พักชั่วคราว" : ""}</option>`).join("") +
+      '</optgroup>' + (todo.length ? '<optgroup label="ฟรีเช่นกัน — ให้ Admin ใส่คีย์ก่อน">' +
+      todo.map(e => `<option value="${esc(e.name)}" disabled>${esc(e.label)} (ต้องตั้ง ${esc((e.needs || []).join(", "))})</option>`).join("") +
+      '</optgroup>' : "");
     if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
   } catch (e) {}
 }
 
 // user's own last choices (per browser) override admin defaults
-const PREF_IDS = { engineSelect: "default_engine", voiceSelect: "default_voice", rateSelect: "default_rate", pitchSelect: "default_pitch",
-  formatSelect: "default_format", langModeSelect: "default_lang_mode", thaiVoiceSelect: "default_thai_voice", repeatSelect: "default_repeat", paceSelect: "default_pace" };
+// (voices are remembered per language in S.voices; languages first, because the voice menus depend on them)
+const PREF_IDS = { srcLangSelect: "default_source_lang", tgtLangSelect: "default_target_lang", engineSelect: "default_engine",
+  rateSelect: "default_rate", pitchSelect: "default_pitch", formatSelect: "default_format", langModeSelect: "default_lang_mode",
+  repeatSelect: "default_repeat", paceSelect: "default_pace" };
 function applyUserPrefs(defaults) {
+  S.defaults = defaults || {};
   let mine = {}; try { mine = JSON.parse(load("app_prefs_" + S.username) || "{}"); } catch(e) {}
+  S.voices = Object.assign({}, mine.voices || {});
+  if (mine.voiceSelect && !S.voices.my) S.voices.my = mine.voiceSelect;          // V19 prefs
+  if (mine.thaiVoiceSelect && !S.voices.th) S.voices.th = mine.thaiVoiceSelect;
   for (const [id, key] of Object.entries(PREF_IDS)) {
-    const el = $(id), v = mine[id] ?? defaults[key];
+    const el = $(id); let v = mine[id] ?? defaults[key];
+    if (id === "langModeSelect") v = LEGACY_MODE[v] || v;
     if (v !== undefined && [...el.options].some(o => o.value === v)) el.value = v;
   }
-  toggleThaiVoice();
+  refreshLangUI();
 }
 function saveUserPrefs() {
-  const p = {}; for (const id of Object.keys(PREF_IDS)) p[id] = $(id).value;
+  const p = { voices: S.voices }; for (const id of Object.keys(PREF_IDS)) p[id] = $(id).value;
   store("app_prefs_" + S.username, JSON.stringify(p));
 }
 Object.keys(PREF_IDS).forEach(id => $(id).addEventListener("change", saveUserPrefs));
-function toggleThaiVoice() { $("thaiVoiceBox").classList.toggle("opacity-40", $("langModeSelect").value === "my"); }
+function toggleThaiVoice() { $("thaiVoiceBox").classList.toggle("opacity-40", $("langModeSelect").value === "target" || L(srcLang()).tr === L(tgtLang()).tr); }
 
 // ---------- typing / realtime ----------
 let typingTimer;
@@ -431,7 +508,8 @@ function clearText() { $("textInput").value = ""; $("charCount").textContent = "
 
 function speechOpts() {
   return { rate: $("rateSelect").value, pitch: $("pitchSelect").value, voice: $("voiceSelect").value,
-    audio_format: $("formatSelect").value, lang_mode: $("langModeSelect").value, thai_voice: $("thaiVoiceSelect").value, pace: $("paceSelect").value };
+    audio_format: $("formatSelect").value, lang_mode: $("langModeSelect").value, thai_voice: $("thaiVoiceSelect").value, pace: $("paceSelect").value,
+    source_lang: srcLang(), target_lang: tgtLang() };
 }
 function setBusy(on, text) {
   $("speakBtn").disabled = on;
@@ -467,28 +545,40 @@ async function fetchJson(url, opts = {}, ms = 12000) {
 }
 const utf8len = s => new TextEncoder().encode(s).length;
 const BROWSER_ENGINES = [
-  ["browser-google", async text => {
+  ["browser-google", async (text, sl, tl) => {
     const parts = [];
     for (const c of packLines(text, 4500, s => s.length)) {
-      const j = await fetchJson("https://translate.googleapis.com/translate_a/single?client=gtx&sl=th&tl=my&dt=t",
+      const j = await fetchJson(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t`,
         { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" }, body: "q=" + encodeURIComponent(c) });
       parts.push(j[0].map(x => x[0] || "").join("").trim());
     }
     return parts.join("\n");
   }],
-  ["browser-google2", async text => {
+  ["browser-googlepa", async (text, sl, tl) => {   // V21: Chrome's own page-translation endpoint (CORS allowed)
+    const parts = [];
+    const escH = x => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const unH = x => { const d = document.createElement("textarea"); d.innerHTML = x; return d.value; };
+    for (const c of packLines(text, 4500, s => s.length)) {
+      const j = await fetchJson("https://translate-pa.googleapis.com/v1/translateHtml", { method: "POST",
+        headers: { "Content-Type": "application/json+protobuf", "X-Goog-API-Key": "AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520" },
+        body: JSON.stringify([[[c.split("\n").map(escH).join("<br>")], sl, tl], "te_lib"]) });
+      parts.push(String(j[0][0]).split(/<br\s*\/?>/i).map(x => unH(x).trim()).join("\n"));
+    }
+    return parts.join("\n");
+  }],
+  ["browser-google2", async (text, sl, tl) => {
     const parts = [];
     for (const c of packLines(text, 600, s => s.length)) {
-      const j = await fetchJson("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=th&tl=my&q=" + encodeURIComponent(c));
+      const j = await fetchJson(`https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${sl}&tl=${tl}&q=` + encodeURIComponent(c));
       const first = Array.isArray(j) ? j[0] : (j.sentences || []).map(x => x.trans || "").join("");
       parts.push((Array.isArray(first) ? first[0] : String(first)).trim());
     }
     return parts.join("\n");
   }],
-  ["browser-mymemory", async text => {
+  ["browser-mymemory", async (text, sl, tl) => {
     const parts = [];
     for (const c of packLines(text, 480, utf8len)) {
-      const j = await fetchJson("https://api.mymemory.translated.net/get?langpair=th|my&q=" + encodeURIComponent(c));
+      const j = await fetchJson(`https://api.mymemory.translated.net/get?langpair=${sl}|${tl}&q=` + encodeURIComponent(c));
       const t = String((j.responseData || {}).translatedText || "");
       if (j.quotaFinished || /MYMEMORY WARNING/i.test(t) || String(j.responseStatus) !== "200") throw new Error("quota");
       parts.push(t.trim());
@@ -496,10 +586,11 @@ const BROWSER_ENGINES = [
     return parts.join("\n");
   }],
 ];
-async function browserTranslate(text) {
-  const errors = [];
+async function browserTranslate(text, src = srcLang(), tgt = tgtLang()) {
+  const errors = [], sl = L(src).tr, tl = L(tgt).tr;
+  if (sl === tl) return { text, engine: "browser-google" };
   for (const [name, fn] of BROWSER_ENGINES) {
-    try { const out = (await fn(text)).trim(); if (out) return { text: out, engine: name }; errors.push(name + ": ว่าง"); }
+    try { const out = (await fn(text, sl, tl)).trim(); if (out) return { text: out, engine: name }; errors.push(name + ": ว่าง"); }
     catch (e) { errors.push(name + ": " + (e.name === "AbortError" ? "timeout" : e.message)); }
   }
   throw new Error("เบราว์เซอร์แปลไม่สำเร็จ (" + errors.join(" · ") + ") — ตรวจอินเทอร์เน็ตของเครื่องนี้");
@@ -550,7 +641,7 @@ async function translateAndSpeak(fresh = false) {
 async function speakEdited(saveCorrection) {
   const my = $("resultText").value.trim();
   if (!my) return;
-  if (saveCorrection && !confirm("บันทึกคำแปลนี้เป็นคำแปลถาวรสำหรับข้อความไทยนี้?")) return;
+  if (saveCorrection && !confirm("บันทึกคำแปลนี้เป็นคำแปลถาวรสำหรับข้อความนี้ (" + L(srcLang()).name + " → " + L(tgtLang()).name + ")?")) return;
   const seq = ++S.reqSeq; setBusy(true, "กำลังสร้างเสียง...");
   try {
     const d = await api("/api/tts", { method: "POST", form: { burmese_text: my, thai_text: S.lastThai, save_correction: saveCorrection ? "true" : "false", ...speechOpts() } });
@@ -561,7 +652,7 @@ async function speakEdited(saveCorrection) {
 }
 
 function showResult(d) {
-  $("resultText").value = d.burmese_text;
+  $("resultText").value = d.translated_text ?? d.burmese_text;
   $("engineBadge").textContent = "via " + d.engine_used;
   S.lastAudioId = d.audio_id;
   const p = $("audioPlayer");
@@ -612,9 +703,15 @@ function renderPhraseChips() {
   });
 }
 async function usePhrase(p, speakNow) {
+  // phrases and history carry their own language pair (phrases are Thai text; their saved translation is Burmese)
+  const pSrc = p.src_lang || "th", pTgt = p.tgt_lang;
+  if (srcLang() !== pSrc || (pTgt && tgtLang() !== pTgt)) {
+    $("srcLangSelect").value = pSrc; if (pTgt) $("tgtLangSelect").value = pTgt; refreshLangUI(); saveUserPrefs();
+  }
   $("textInput").value = p.thai_text; $("charCount").textContent = p.thai_text.length + " / 3000";
   if (!speakNow) return;
-  if (p.burmese_text) {
+  const savedFits = p.burmese_text && (pTgt ? true : tgtLang() === "my");   // a phrase's saved text is Burmese
+  if (savedFits) {
     S.lastThai = p.thai_text; $("resultText").value = p.burmese_text;
     const seq = ++S.reqSeq; setBusy(true, "กำลังสร้างเสียง...");
     try { const d = await api("/api/tts", { method: "POST", form: { burmese_text: p.burmese_text, thai_text: p.thai_text, ...speechOpts() } }); if (seq === S.reqSeq) showResult(d); }
@@ -639,11 +736,13 @@ async function loadHistory() {
     box.innerHTML = rows.length ? "" : '<p class="text-gray-400 text-center py-6">ยังไม่มีประวัติ</p>';
     rows.forEach(r => {
       const d = document.createElement("div"); d.className = "border rounded-lg p-2 hover:bg-gray-50";
-      d.innerHTML = `<div class="flex justify-between text-[11px] text-gray-400"><span>${esc(fmtTime(r.created_at))}${$("histAll").checked ? " · " + esc(r.username) : ""}</span><span>${esc(r.engine || "")}</span></div>
-        <div class="text-gray-800">${esc(r.thai_text)}</div><div class="my-text text-green-800">${esc(r.burmese_text)}</div>
+      const hs = r.src_lang || "th", ht = r.tgt_lang || "my";
+      d.innerHTML = `<div class="flex justify-between text-[11px] text-gray-400"><span>${esc(fmtTime(r.created_at))}${$("histAll").checked ? " · " + esc(r.username) : ""}
+          · <b class="text-indigo-500">${esc(L(hs).name)} → ${esc(L(ht).name)}</b></span><span>${esc(r.engine || "")}</span></div>
+        <div class="text-gray-800 lang-${esc(hs)}">${esc(r.thai_text)}</div><div class="text-green-800 lang-${esc(ht)}">${esc(r.burmese_text)}</div>
         <div class="flex gap-2 mt-1 text-xs"><button class="replay text-blue-600 hover:underline">▶ เล่นอีกครั้ง</button><button class="reuse text-gray-500 hover:underline">ใช้ข้อความนี้</button></div>`;
-      d.querySelector(".replay").onclick = () => { closeModal("historyModal"); usePhrase({ thai_text: r.thai_text, burmese_text: r.burmese_text }, true); };
-      d.querySelector(".reuse").onclick = () => { closeModal("historyModal"); usePhrase({ thai_text: r.thai_text }, false); };
+      d.querySelector(".replay").onclick = () => { closeModal("historyModal"); usePhrase({ thai_text: r.thai_text, burmese_text: r.burmese_text, src_lang: hs, tgt_lang: ht }, true); };
+      d.querySelector(".reuse").onclick = () => { closeModal("historyModal"); usePhrase({ thai_text: r.thai_text, src_lang: hs, tgt_lang: ht }, false); };
       box.appendChild(d);
     });
   } catch (e) { box.innerHTML = `<p class="text-red-500 text-center py-4">${esc(e.message)}</p>`; }
@@ -774,10 +873,11 @@ async function autoTranslatePhrase() {
 
 // settings
 const SETTING_FIELDS = [
-  ["default_engine", "Engine เริ่มต้น", "engineSelect"], ["default_voice", "เสียงพม่าเริ่มต้น", "voiceSelect"],
+  ["default_source_lang", "ภาษาต้นทางเริ่มต้น", "srcLangSelect"], ["default_target_lang", "ภาษาปลายทางเริ่มต้น", "tgtLangSelect"],
+  ["default_engine", "Engine เริ่มต้น", "engineSelect"], ["default_voice", "เสียงภาษาปลายทางเริ่มต้น", "voiceSelect"],
   ["default_pitch", "โทนเสียงเริ่มต้น", "pitchSelect"], ["default_rate", "ความเร็วเริ่มต้น", "rateSelect"],
   ["default_format", "ฟอร์แมตเริ่มต้น", "formatSelect"], ["default_lang_mode", "ภาษาที่ประกาศ", "langModeSelect"],
-  ["default_thai_voice", "เสียงภาษาไทย", "thaiVoiceSelect"], ["default_repeat", "เล่นซ้ำ", "repeatSelect"],
+  ["default_thai_voice", "เสียงภาษาต้นทางเริ่มต้น", "thaiVoiceSelect"], ["default_repeat", "เล่นซ้ำ", "repeatSelect"],
   ["default_pace", "จังหวะพูด", "paceSelect"]];
 async function loadSettingsForm() {
   const g = $("settingsGrid"); g.innerHTML = "";
@@ -785,8 +885,12 @@ async function loadSettingsForm() {
   SETTING_FIELDS.forEach(([key, label, src]) => {
     const w = document.createElement("div");
     w.innerHTML = `<label class="sel">${esc(label)}</label>`;
-    const s = $(src).cloneNode(true); s.removeAttribute("id"); s.removeAttribute("onchange"); s.dataset.key = key; s.className = "inp";
-    s.value = st[key] ?? s.value; w.appendChild(s); g.appendChild(w);
+    const s = $(src).cloneNode(true); s.removeAttribute("id"); s.removeAttribute("onchange"); s.disabled = false; s.dataset.key = key; s.className = "inp";
+    if (key === "default_voice" || key === "default_thai_voice")   // every language's voices, grouped
+      s.innerHTML = LANGDATA.map(l => `<optgroup label="${esc(l.name)}">` + l.voices.map(v => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join("") + "</optgroup>").join("");
+    if (key === "default_lang_mode") [...s.options].forEach((o, i) => o.text = ["ปลายทางอย่างเดียว", "ต้นทาง → ปลายทาง", "ปลายทาง → ต้นทาง"][i]);
+    const v = key === "default_lang_mode" ? (LEGACY_MODE[st[key]] || st[key]) : st[key];
+    s.value = v ?? s.value; w.appendChild(s); g.appendChild(w);
   });
 }
 async function saveAdminSettings() {

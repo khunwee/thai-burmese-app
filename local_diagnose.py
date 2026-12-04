@@ -252,6 +252,38 @@ try:
 except Exception:
     mark("fail", "ทดสอบเสียงไม่สำเร็จ: " + traceback.format_exc(limit=2)[-300:])
 
+# ---------------------------------------------------------------- 8. Languages (V20)
+section("8) ภาษาใหม่ V20 — แปลจากไทย + พูด 1 ประโยคต่อภาษา (ไฟล์ L_*.mp3 ใน logs\\samples)")
+sample_lang = "ขอให้พนักงานทุกคนสวมหมวกนิรภัยก่อนเข้าพื้นที่ผลิต"
+
+
+async def run_languages():
+    import translators as trx
+    for code, lg in main.LANGS.items():
+        if code == "th":
+            continue
+        t0 = time.time()
+        try:
+            text, prov, _n = await asyncio.to_thread(trx.translate, sample_lang, "auto", True, "th", lg["tr"])
+        except Exception as e:
+            mark("fail", f"{lg['name']:<14} แปลไม่สำเร็จ: {str(e)[:100]}", "บนหน้าเว็บจะลองแปลผ่านเบราว์เซอร์ให้อัตโนมัติ")
+            continue
+        try:
+            data, used = await main.tts_bytes(text, main.DEFAULT_VOICE[code], "+15%", "+0Hz", "tight")
+            p = os.path.join(SAMPLE_DIR, f"L_{code}.mp3")
+            open(p, "wb").write(data)
+            dur = _analyse(p)[0]
+            extra = "" if used == main.DEFAULT_VOICE[code] else f" (ใช้เสียงสำรอง {used})"
+            mark("ok", f"{lg['name']:<14} {prov:<10} {dur:4.1f} วิ  {text[:40]}{extra}  ({int((time.time() - t0) * 1000)} ms)")
+        except Exception as e:
+            hint = "ภาษาลาวมีแต่เสียง Microsoft (Google ไม่มีเสียงลาว)" if code == "lo" else "ลองใหม่ภายหลัง"
+            mark("fail", f"{lg['name']:<14} สร้างเสียงไม่สำเร็จ: {str(e)[:100]}", hint)
+
+try:
+    asyncio.run(run_languages())
+except Exception:
+    mark("fail", "ทดสอบภาษาไม่สำเร็จ: " + traceback.format_exc(limit=2)[-300:])
+
 # ---------------------------------------------------------------- Summary
 section("สรุป")
 out(f"  ผ่าน {results['ok']} · เตือน {results['warn']} · ล้มเหลว {results['fail']}")

@@ -24,6 +24,10 @@ services:
         sync: false
       - key: GEMINI_API_KEY    # free key from aistudio.google.com
         sync: false
+      - key: GROQ_API_KEY      # V21: free key from console.groq.com (no card)
+        sync: false
+      - key: OPENROUTER_API_KEY  # V21: free key from openrouter.ai (free models, 50/day)
+        sync: false
       - key: CF_ACCOUNT_ID     # Cloudflare Workers AI (optional)
         sync: false
       - key: CF_API_TOKEN
